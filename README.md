@@ -154,6 +154,14 @@ The panel does not support file uploads or offline changes.
 The separate **Quick Add in Todoist for Mac** command requires the desktop app.
 The API token gives access to your account. Actions such as completing a task change your account.
 
+## License
+
+The MIT license covers Todoist for Orca, including version 0.5.0.
+You can use, change, and distribute the plugin.
+Keep the copyright and permission notices with copies or substantial portions of the software.
+See https://github.com/gasparhabif/todoist-for-orca/blob/main/LICENSE for the full terms.
+The included fractional-indexing library keeps its CC0 license.
+
 ## Development
 
 Run these commands in a local checkout.
