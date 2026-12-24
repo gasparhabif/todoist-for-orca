@@ -1,0 +1,52 @@
+{
+  "manifestVersion": 2,
+  "id": "todoist-app",
+  "name": "Todoist for Orca",
+  "version": "0.5.0",
+  "license": "LicenseRef-TodoistForOrca-FreeUse",
+  "description": "Manage Todoist tasks in the right sidebar. Add dates and priorities as you type, drag tasks into order, and use shortcuts to reschedule them.",
+  "repository": "https://github.com/gasparhabif/todoist-for-orca",
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Todoist for Orca shows today's tasks in priority order in the right sidebar."
+  },
+  "screenshots": [
+    {
+      "path": "images/quick-add.png",
+      "alt": "The Today list and the Quick Add form with a date, time, and P1 priority.",
+      "caption": "Press C to add a task. Type a date and a priority with the task name."
+    },
+    {
+      "path": "images/organize.png",
+      "alt": "The project menu and the Snooze task window in the dark theme.",
+      "caption": "Find a project by color. Press T to select a new date and time."
+    }
+  ],
+  "engines": { "orca": ">=1.4.318" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [{
+      "id": "todoist",
+      "title": "Todoist",
+      "icon": { "path": "M4 4h16v16H4z M4 8l5 3 7-4 M4 13l5 3 7-4" },
+      "ui": "html",
+      "entry": "src/panel/index.html",
+      "whenHidden": "keep"
+    }],
+    "commands": [
+      { "id": "todoist.open", "title": "Open Todoist", "when": "workspace" },
+      { "id": "todoist.quickAdd", "title": "Quick Add in Todoist for Mac", "when": "global" }
+    ],
+    "statusBarItems": [{
+      "id": "todoist",
+      "icon": "check",
+      "text": "Todoist",
+      "tooltip": "Open Todoist in the right sidebar",
+      "command": "todoist.open"
+    }]
+  },
+  "capabilities": [{ "kind": "secrets:own" }]
+}
