@@ -10,7 +10,12 @@ async function setup(status = 200, encrypted = true, sync: unknown[] = [], creat
   })
   const request: typeof fetch = async (url, options) => {
     calls.push({ url: String(url), options: options! })
-    if (String(url).endsWith('/sync')) return Response.json(sync.shift())
+    if (String(url).endsWith('/sync')) {
+      const next = sync.shift()
+      if (typeof next !== 'function') return Response.json(next)
+      const commands = new URLSearchParams(String(options?.body)).get('commands')
+      return Response.json(next(JSON.parse(commands!)))
+    }
     if (created && /\/tasks(?:\/quick)?$/.test(String(url))) return Response.json(created, { status })
     return Response.json(
       { results: [{ id: 't1' }], next_cursor: 'next', private: 'do not pass through' },
@@ -248,6 +253,39 @@ test('reschedules a task without overwriting its recurrence, time zone or other 
     { date: '2026-12-12' },
   )
   assert.throws(() => operation('schedule', { id: 't', due: { date: 'tomorrow' } }))
+})
+
+test('bulk scheduling returns only confirmed task IDs and sends only due fields', async () => {
+  const recurring = { date: '2026-12-10T12:00:00', is_recurring: true, string: 'every day', lang: 'en' }
+  const tasks = [
+    { id: 'one', due: recurring, priority: 2, deadline_date: null },
+    { id: 'two', due: { date: '2026-12-10', string: 'yesterday' }, priority: 4, deadline_date: null },
+  ]
+  const { connect, worker, calls } = await setup(200, true, [
+    ([first, second]: { uuid: string }[]) => ({
+      sync_status: { [first.uuid]: 'ok', [second.uuid]: { error: 'private' } },
+      user: 'private',
+    }),
+  ])
+  await connect()
+  const result = await worker.request('todoist', { action: 'scheduleMany', tasks })
+  assert.deepEqual(result, { ok: true, value: ['one'] })
+  assert.equal(calls.length, 2)
+  const sent = JSON.parse(new URLSearchParams(String(calls[1].options.body)).get('commands')!)
+  assert.deepEqual(
+    sent.map((cmd: { args: unknown }) => cmd.args),
+    [
+      { id: 'one', due: recurring },
+      { id: 'two', due: { date: '2026-12-10' } },
+    ],
+  )
+  for (const invalid of [
+    [],
+    [tasks[0], tasks[0]],
+    [...tasks, { id: 'x', due: {} }],
+    Array(101).fill(tasks[0]),
+  ])
+    assert.throws(() => operation('scheduleMany', { tasks: invalid }))
 })
 
 test('checks individual sync statuses even when Todoist returns HTTP 200', async () => {

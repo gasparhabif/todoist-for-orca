@@ -66,6 +66,19 @@ The plugin refuses to save it without an operating system keychain.
 The panel reads changes every minute while the list is open.
 Use **Sync now** to refresh immediately.
 
+## Move overdue tasks to today
+
+![The sidebar before and after moving three overdue tasks to today](https://raw.githubusercontent.com/gasparhabif/todoist-for-orca/main/images/move-to-today.png)
+
+1. Open **Today** or **Upcoming** in the list or board view.
+2. Select **Move to today** beside **Overdue**.
+3. Check the number of tasks.
+4. Select **Move to today** to confirm.
+
+The sidebar includes tasks in the collapsed group. It checks Todoist again before it changes any dates.
+It skips tasks that are no longer overdue. Tasks keep their due times, repeat schedules, priorities, and deadlines.
+If Todoist rejects a change, the task stays in **Overdue**.
+
 ## Create a task
 
 Type a name such as `Call Sam tomorrow at 9am P1` or `Send proofs 2027-01-14 P2`.

@@ -4,7 +4,13 @@ import { generateNKeysBetween } from './vendor/fractional-indexing/index.js'
 
 type Fields = Record<string, unknown>
 type Method = 'GET' | 'POST' | 'DELETE'
-export type Operation = { path: string; method?: Method; body?: Fields; form?: Record<string, string> }
+export type Operation = {
+  path: string
+  method?: Method
+  body?: Fields
+  form?: Record<string, string>
+  reportScheduledIds?: boolean
+}
 
 export class Notice extends Error {}
 
@@ -72,7 +78,7 @@ function position(data: Fields) {
   )
 }
 
-function schedule(data: Fields) {
+function scheduleCommand(data: Fields) {
   const due = data.due as Fields | undefined
   const date = required(due?.date)
   if (!/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\d(?:\.\d+)?Z?)?$/.test(date) || !Number.isFinite(Date.parse(date)))
@@ -84,7 +90,7 @@ function schedule(data: Fields) {
     fields.string = required(due.string)
     if (due.lang) fields.lang = required(due.lang)
   }
-  return sync([{ type: 'item_update', args: { id: id(data.id), due: fields } }])
+  return { type: 'item_update', args: { id: id(data.id), due: fields } }
 }
 
 // Accept named operations only. No caller can supply an endpoint or a request header.
@@ -124,7 +130,16 @@ export function operation(action: string, data: Fields): Operation {
     case 'position':
       return position(data)
     case 'schedule':
-      return schedule(data)
+      return sync([scheduleCommand(data)])
+    case 'scheduleMany': {
+      const { tasks } = data
+      if (!Array.isArray(tasks) || !tasks.length || tasks.length > 100)
+        throw new Notice('Select 1 to 100 tasks.')
+      const commands = tasks.map(scheduleCommand)
+      if (new Set(commands.map((cmd) => cmd.args.id)).size !== tasks.length)
+        throw new Notice('Refresh the list before you try again.')
+      return { ...sync(commands), reportScheduledIds: true }
+    }
     case 'section':
       return post('sections', { name: required(data.name), project_id: id(data.project_id) })
     case 'label':
@@ -188,8 +203,11 @@ export async function send(token: string, op: Operation, signal: AbortSignal, re
   const text = await response.text()
   const result = text ? JSON.parse(text) : null
   if (op.form?.commands) {
-    const batch: { uuid: string }[] = JSON.parse(op.form.commands)
-    if (batch.some((cmd) => result?.sync_status?.[cmd.uuid] !== 'ok'))
+    const batch: { uuid: string; args: Fields }[] = JSON.parse(op.form.commands)
+    const applied = batch.filter((cmd) => result?.sync_status?.[cmd.uuid] === 'ok')
+    // A batch can succeed for only some tasks, even with HTTP 200.
+    if (op.reportScheduledIds && result?.sync_status) return { scheduled: applied.map((cmd) => cmd.args.id) }
+    if (applied.length !== batch.length)
       throw new Notice('Todoist could not apply the full change. Check the list.')
   }
   return result

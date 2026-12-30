@@ -2,9 +2,9 @@
   "manifestVersion": 2,
   "id": "todoist-app",
   "name": "Todoist for Orca",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "license": "MIT",
-  "description": "Manage Todoist tasks in the right sidebar. Add dates and priorities as you type, drag tasks into order, and use shortcuts to reschedule them.",
+  "description": "Manage Todoist tasks in the right sidebar. Set dates and priorities as you type, drag tasks into order, or move all overdue tasks to today.",
   "repository": "https://github.com/gasparhabif/todoist-for-orca",
   "icon": "images/icon.png",
   "cover": {
@@ -12,6 +12,11 @@
     "alt": "Todoist for Orca shows today's tasks in priority order in the right sidebar."
   },
   "screenshots": [
+    {
+      "path": "images/move-to-today.png",
+      "alt": "The Today list before and after moving three overdue tasks to today.",
+      "caption": "Move all overdue tasks to today. Keep due times, repeat schedules, and deadlines."
+    },
     {
       "path": "images/quick-add.png",
       "alt": "The Today list and the Quick Add form with a date, time, and P1 priority.",

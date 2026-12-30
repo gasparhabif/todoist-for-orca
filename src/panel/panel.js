@@ -47,6 +47,11 @@
   let db = initialData()
   let dayKeys = null
   const daily = () => view === 'today' || view === 'upcoming'
+  const isActive = (task) => !task.checked && !task.is_deleted
+  const isOverdue = (task, today) => {
+    const day = dayOf(task)
+    return day && day < today
+  }
   const grip = `<span class="grip" aria-hidden="true">${icon('grip', 17)}</span>`
 
   // Keys use ASCII order. Alphabetical collation puts some keys in the wrong position.
@@ -144,7 +149,7 @@
     const matches = view === 'search' && filtered && query ? await collect('tasks/filter', { query }) : null
     if (version !== epoch) return
     db = Object.fromEntries(resources.map((r, i) => [r, responses[i]]))
-    db.tasks = db.tasks.filter((t) => !t.checked && !t.is_deleted)
+    db.tasks = db.tasks.filter(isActive)
     dayKeys = positions ? new Map(positions) : null
     db.projects = treeOrder([
       ...db.projects.filter((p) => !p.workspace_id).sort(byPosition),
@@ -269,12 +274,10 @@
     <div class="sep">${button('settings', icon('settings') + 'Settings', 'nav')}</div>`
     window.scrollTo(0, 0)
   }
-  function changeColor(p) {
+  function showDialog(titleId, html) {
     const dialog = document.createElement('dialog')
-    dialog.setAttribute('aria-labelledby', 'projectName')
-    dialog.innerHTML = `<form class="form" id="color" data-id="${esc(p.id)}">
-      <h2 class="row" id="projectName">${projectMark(p)} ${esc(p.name)}</h2>${palette(p)}
-      ${errorBox}<div class="actions">${button('cancelColor', 'Cancel', 'secondary')}${submit('Save')}</div></form>`
+    dialog.setAttribute('aria-labelledby', titleId)
+    dialog.innerHTML = html
     // The dialog lives in the same panel. Native focus management also handles Esc.
     dialog.querySelector('#error').id = 'dialogError'
     dialog.oncancel = (e) => {
@@ -283,6 +286,14 @@
     root.append(dialog)
     dialog.onclose = () => dialog.remove()
     dialog.showModal()
+  }
+  function changeColor(p) {
+    showDialog(
+      'projectName',
+      `<form class="form" id="color" data-id="${esc(p.id)}">
+      <h2 class="row" id="projectName">${projectMark(p)} ${esc(p.name)}</h2>${palette(p)}
+      ${errorBox}<div class="actions">${button('cancelDialog', 'Cancel', 'secondary')}${submit('Save')}</div></form>`,
+    )
   }
   function settings() {
     page = 'settings'
@@ -429,7 +440,7 @@
       tasks.filter((t) => dayOf(t) === date).forEach((t) => group('d:' + date, '', t))
     } else if (daily()) {
       if (tasks.length) {
-        tasks.filter((t) => dayOf(t) < today).forEach((t) => dayGroup(dayOf(t), t))
+        tasks.filter((t) => isOverdue(t, today)).forEach((t) => dayGroup(dayOf(t), t))
         dayGroup(today)
         if (view === 'upcoming') dayGroup(shift(today, 1))
         tasks
@@ -492,6 +503,7 @@
           ? `<div class="group-title" ${section ? `data-section="${esc(key.slice(2))}"` : ''}>
       ${section ? grip : ''}
       ${button('group', icon(hidden ? 'right' : 'down', 15) + mark + esc(header) + ' <small>' + items.length + '</small>', key === 'overdue' ? 'red' : '', key)}
+      ${key === 'overdue' ? button('moveToday', 'Move to today', 'move-today red', today) : ''}
       </div>`
           : ''
       }${hidden ? '' : rows.map((t) => `<div class="task-slot">${taskRow(t)}</div>`).join('')}${empty ? '<div class="drop-space muted">Drop task here</div>' : ''}</section>`
@@ -887,7 +899,9 @@
         return taskKeys.help()
       case 'color':
         return changeColor(project(id))
-      case 'cancelColor':
+      case 'moveToday':
+        return confirmOverdue(id)
+      case 'cancelDialog':
         return el.closest('dialog').close()
       case 'dismiss':
         return dismiss()
@@ -1031,6 +1045,8 @@
           return saveQuick()
         case 'editor':
           return saveTask()
+        case 'overdue':
+          return moveOverdue(form)
         case 'comment':
           await call('comment', { id: editId, content: $('note').value })
           $('note').value = ''
@@ -1199,6 +1215,72 @@
     if (!result.is_recurring) delete result.string
     if (!stamp.includes('T')) delete result.timezone
     return result
+  }
+
+  function confirmOverdue(day) {
+    if (day !== now()) return render(true)
+    const count = db.tasks.filter((task) => isOverdue(task, day)).length
+    showDialog(
+      'overdueTitle',
+      `<form id="overdue" data-day="${day}">
+      <h2 id="overdueTitle">Move ${count} overdue ${count === 1 ? 'task' : 'tasks'} to today?</h2>
+      <p class="muted">Due times, repeat schedules, and deadlines stay the same.</p>
+      ${errorBox}<div class="actions">${button('cancelDialog', 'Cancel', 'secondary')}${submit('Move to today')}</div>
+    </form>`,
+    )
+  }
+
+  async function moveOverdue(form) {
+    const { day } = form.dataset
+    const ids = new Set(db.tasks.filter((task) => isOverdue(task, day)).map((task) => task.id))
+    // Recheck the confirmed group. Another client may have completed or moved a task.
+    const latest = (await collect('tasks')).filter(isActive)
+    if (!connected) return
+    if (day !== now()) {
+      render(true)
+      return message('The date changed. Check the overdue list again.')
+    }
+    const tasks = latest.filter((task) => ids.has(task.id) && isOverdue(task, day))
+    const updates = new Map(tasks.map((task) => [task.id, newDue(task, day)]))
+    db.tasks = latest
+    let moved = 0
+    let error
+    const progress = form.querySelector('[type=submit]')
+    form.querySelector('[data-action=cancelDialog]').disabled = true
+    try {
+      for (let i = 0; i < tasks.length; i += 100) {
+        if (!connected) return
+        if (day !== now()) throw new Error('The date changed. Check the overdue list again.')
+        progress.textContent = tasks.length > 100 ? `Moving tasks (${i}/${tasks.length})…` : 'Moving…'
+        const batch = tasks.slice(i, i + 100)
+        const changes = batch.map(({ id }) => ({ id, due: updates.get(id) }))
+        const applied = new Set(await call('scheduleMany', { tasks: changes }))
+        for (const task of batch) {
+          if (!applied.has(task.id)) continue
+          task.due = updates.get(task.id)
+          moved++
+        }
+      }
+    } catch (err) {
+      // A connection error can occur after Todoist applied part of a batch.
+      error = err.message
+      try {
+        const fresh = await collect('tasks')
+        if (connected) db.tasks = fresh.filter(isActive)
+      } catch {
+        error += ' Sync now to check the result.'
+      }
+    }
+    if (!connected) return
+    if (moved) collapsed.delete('d:' + day)
+    render()
+    root
+      .querySelector('[data-action=moveToday], [data-group="d:' + day + '"] [data-action=group]')
+      ?.focus({ preventScroll: true })
+    if (error) return message(error)
+    if (!tasks.length) return message('These tasks are no longer overdue.')
+    if (moved < tasks.length) return message(`Moved ${moved} of ${tasks.length} to today. Check Overdue.`)
+    message(`Moved ${moved} ${moved === 1 ? 'task' : 'tasks'} to today.`)
   }
 
   function taskShortcut(key, row) {

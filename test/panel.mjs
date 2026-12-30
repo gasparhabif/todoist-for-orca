@@ -57,6 +57,7 @@ async function setup(t, locale) {
   await p.clock.setFixedTime(new Date(today + 'T20:00:00Z'))
   // Queue the actual shape of a Todoist response. The mock never parses the text for the panel.
   const creations = []
+  const deniedSchedules = new Set()
   const db = sample(),
     keys = new Map([
       ['one', 'a0'],
@@ -94,7 +95,12 @@ async function setup(t, locale) {
       task.section_id = op.body.section_id || null
       task.project_id = op.body.project_id || find('sections', task.section_id).project_id
     } else if (op.form?.commands) {
+      const scheduled = []
       for (const { type, args } of JSON.parse(op.form.commands)) {
+        if (action === 'scheduleMany') {
+          if (deniedSchedules.has(args.id)) continue
+          scheduled.push(args.id)
+        }
         if (type === 'user_item_order_update') keys.set(args.item_id, args.order_key)
         else
           Object.assign(
@@ -105,6 +111,7 @@ async function setup(t, locale) {
             args,
           )
       }
+      if (action === 'scheduleMany') return { ok: true, value: scheduled }
     } else throw new Error('Unexpected write: ' + action)
     return { ok: true, value: action === 'project' ? 'new' : id }
   })
@@ -155,6 +162,7 @@ async function setup(t, locale) {
     p,
     writes,
     creations,
+    deniedSchedules,
     db,
     wait,
     screenshot,
@@ -475,7 +483,7 @@ test('a failed daily read blocks reordering, a failed color change keeps the for
   await p.click('#color button[type=submit]')
   await wait()
   assert.equal(await p.textContent('#dialogError'), 'Test error')
-  await p.click('[data-action=cancelColor]')
+  await p.click('[data-action=cancelDialog]')
   assert.equal(await p.getAttribute('.project-color svg', 'stroke'), '#4180FF')
 })
 
@@ -1085,6 +1093,156 @@ test('number keys and the priority menu change only the chosen task and follow i
   await wait()
   assert.deepEqual(writes.at(-1), { action: 'edit', id, priority: 2 })
   assert.equal(await focusedTask(p), id)
+})
+
+const moveToday = '[data-action=moveToday]'
+const confirmToday = '#overdue [type=submit]'
+
+test('Move to today works from a collapsed group and preserves local times, recurrence and deadlines', async (t) => {
+  const { p, db, wait, writes, screenshot, task } = await setup(t)
+  assert.equal(await p.locator(moveToday).count(), 0)
+  db.tasks[0].due = { date: '2026-12-05' }
+  db.tasks[0].deadline = { date: '2026-12-20' }
+  // This is December 9 at 11 pm in Los Angeles.
+  db.tasks[1].due = { date: '2026-12-10T07:00:00Z', timezone: 'America/Los_Angeles' }
+  db.tasks[2].due.date = '2026-12-09T08:30:00'
+  const recurring = { ...db.tasks[2].due, date: today + 'T08:30:00' }
+  db.tasks.push(
+    { ...db.tasks[0], id: 'earlier', due: { date: today + 'T07:00:00' } },
+    { ...db.tasks[0], id: 'undated', due: null },
+    { ...db.tasks[0], id: 'done', checked: true },
+    { ...db.tasks[0], id: 'deleted', is_deleted: true },
+  )
+  await p.click('[data-action=refresh]')
+  await wait()
+  await p.click('[data-action=dismiss]')
+  await screenshot('overdue')
+  await p.click('[data-group=overdue] [data-action=group]')
+  await p.click('[data-group="d:' + today + '"] [data-action=group]')
+  await p.click(moveToday)
+  assert.equal(await p.textContent('#overdueTitle'), 'Move 3 overdue tasks to today?')
+  await screenshot('confirm-overdue')
+  await p.keyboard.press('Escape')
+  await p.click(moveToday)
+  await p.click('#overdue [data-action=cancelDialog]')
+  assert.equal(writes.length, 0)
+  await p.click(moveToday)
+  await p.click(confirmToday)
+  await wait()
+  assert.deepEqual(writes, [
+    {
+      action: 'scheduleMany',
+      tasks: [
+        { id: 'one', due: { date: today } },
+        { id: 'two', due: { date: '2026-12-11T07:00:00Z', timezone: 'America/Los_Angeles' } },
+        { id: 'three', due: recurring },
+      ],
+    },
+  ])
+  assert.equal(await p.locator(moveToday).count(), 0)
+  assert.equal(await p.locator('[data-group="d:' + today + '"] [data-task]').count(), 4)
+  assert.equal(db.tasks[0].deadline.date, '2026-12-20')
+  assert.ok(await p.locator(task('one') + ' .circle.p4').isVisible())
+  assert.match(await p.innerText('#notice'), /Moved 3 tasks to today/)
+})
+
+test('Upcoming board rechecks the confirmed tasks and skips changes from another client', async (t) => {
+  const { p, db, wait, writes, nav, layout, screenshot } = await setup(t)
+  for (const task of db.tasks.slice(0, 3)) task.due.date = '2026-12-07'
+  await p.click('[data-action=refresh]')
+  await wait()
+  await nav('upcoming')
+  await layout('board')
+  await p.setViewportSize({ width: 240, height: 620 })
+  await p.click('[data-action=dismiss]')
+  await screenshot('overdue-board')
+  await p.click(moveToday)
+  db.tasks[0].checked = true
+  db.tasks[1].due.date = '2026-12-17'
+  db.tasks[2].due.date = '2026-12-08T14:00:00'
+  db.tasks[3].due.date = '2026-12-09'
+  await p.click(confirmToday)
+  await wait()
+  assert.deepEqual(writes, [
+    {
+      action: 'scheduleMany',
+      tasks: [{ id: 'three', due: { ...db.tasks[2].due, date: today + 'T14:00:00' } }],
+    },
+  ])
+  assert.equal(await p.locator('[data-group=overdue] [data-task=four]').count(), 1)
+  await p.click(moveToday)
+  assert.equal(await p.textContent('#overdueTitle'), 'Move 1 overdue task to today?')
+  db.tasks[3].due = null
+  await p.click(confirmToday)
+  await wait()
+  assert.equal(writes.length, 1)
+  assert.equal(await p.locator(moveToday).count(), 0)
+})
+
+test('bulk rescheduling splits large groups and leaves failed tasks available for retry', async (t) => {
+  const { p, db, wait, writes, deniedSchedules } = await setup(t)
+  for (let i = 0; i < 101; i++) db.tasks.push({ ...db.tasks[0], id: 'old' + i, due: { date: '2026-12-01' } })
+  deniedSchedules.add('old1')
+  await p.click('[data-action=refresh]')
+  await wait()
+  await p.click(moveToday)
+  await p.click(confirmToday)
+  await wait()
+  assert.deepEqual(
+    writes.map((w) => w.tasks.length),
+    [100, 1],
+  )
+  assert.equal(await p.locator('[data-group=overdue] [data-task]').count(), 1)
+  assert.match(await p.innerText('#notice'), /Moved 100 of 101/)
+  deniedSchedules.clear()
+  await p.click(moveToday)
+  await p.click(confirmToday)
+  await wait()
+  assert.deepEqual(writes[2].tasks, [{ id: 'old1', due: { date: today } }])
+  assert.equal(await p.locator(moveToday).count(), 0)
+})
+
+test('a failed recheck or a change of day cannot move tasks', async (t) => {
+  const { p, db, wait, writes } = await setup(t)
+  db.tasks[0].due.date = '2026-12-08'
+  await p.click('[data-action=refresh]')
+  await wait()
+  await p.click(moveToday)
+  await p.evaluate(() => {
+    const request = window.orca.plugin.request
+    window.orca.plugin.request = (name, data) => {
+      window.orca.plugin.request = request
+      return { ok: false, message: 'Cannot read tasks.' }
+    }
+  })
+  await p.click(confirmToday)
+  await wait()
+  assert.equal(await p.innerText('#dialogError'), 'Cannot read tasks.')
+  await p.clock.setFixedTime(new Date('2026-12-11T10:00:00Z'))
+  await p.click(confirmToday)
+  await wait()
+  assert.match(await p.innerText('#notice'), /date changed/)
+  assert.equal(writes.length, 0)
+})
+
+test('a lost response refreshes the overdue group without repeating the write', async (t) => {
+  const { p, db, wait, writes } = await setup(t)
+  db.tasks[0].due.date = '2026-12-08'
+  await p.click('[data-action=refresh]')
+  await wait()
+  await p.click(moveToday)
+  await p.evaluate(() => {
+    const request = window.orca.plugin.request
+    window.orca.plugin.request = async (name, data) => {
+      const reply = await request(name, data)
+      return data.action === 'scheduleMany' ? { ok: false, message: 'Lost connection.' } : reply
+    }
+  })
+  await p.click(confirmToday)
+  await wait()
+  assert.equal(writes.length, 1)
+  assert.match(await p.innerText('#notice'), /Lost connection/)
+  assert.equal(await p.locator(moveToday).count(), 0)
 })
 
 test('S snoozes until local tomorrow and E completes only the next task', async (t) => {

@@ -234,6 +234,27 @@ header strong {
 .group-title small {
   font-weight: 400;
 }
+[data-group='overdue'] .group-title {
+  flex-wrap: wrap;
+}
+[data-group='overdue'] [data-action='group'] {
+  flex-basis: auto;
+  gap: 4px;
+}
+.group-title .move-today {
+  flex: none;
+  margin-left: auto;
+  padding: 3px 2px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.group-title .move-today:hover {
+  background: var(--hover);
+}
+#overdue p {
+  margin-top: 6px;
+  font-size: 13px;
+}
 .task {
   display: flex;
   align-items: flex-start;

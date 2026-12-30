@@ -63,6 +63,7 @@ export function register(orca: OrcaWorkerApi, request = fetch, open = showPanel,
       }
       const result = await send(token, operation(action, data), signal, request)
       // Never return account or token data.
+      if (action === 'scheduleMany') return { ok: true, value: result.scheduled }
       if (action === 'list') {
         const items = result?.results ?? result?.items
         if (!Array.isArray(items)) throw new Notice('Todoist returned an invalid list. Refresh the panel.')
